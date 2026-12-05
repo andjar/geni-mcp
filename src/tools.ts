@@ -20,19 +20,41 @@ import type {
 
 // ── Zod schemas ──────────────────────────────────────────────────────────────
 
+// Tools that run the manual OAuth flow and write into the token store. They
+// only make sense for the single-user stdio server, never over HTTP.
+export const LOCAL_OAUTH_TOOL_NAMES = new Set(["get_authorization_url", "exchange_code"]);
+
+// Bounded string helpers: keep tool inputs to sane sizes.
+const shortText = () => z.string().max(200);
+const longText = () => z.string().max(20_000);
+
+// Geni IDs are alphanumeric with an optional type prefix. Restricting them
+// stops path traversal / query injection into Geni API URLs (e.g. an ID such
+// as "123/../../user" or "123?x=y" planted in tree data by a third party).
+const profileIdSchema = () =>
+  z
+    .string()
+    .trim()
+    .regex(/^(profile-)?[A-Za-z0-9]{1,40}$/, "Expected a Geni profile ID such as 'profile-123456789' or 'G6000000001234567'");
+const unionIdSchema = () =>
+  z
+    .string()
+    .trim()
+    .regex(/^(union-)?[A-Za-z0-9]{1,40}$/, "Expected a Geni union ID such as 'union-123456'");
+
 const GeniDateSchema = z.object({
-  year: z.number().int().optional().describe("4-digit year"),
+  year: z.number().int().min(1).max(9999).optional().describe("4-digit year"),
   month: z.number().int().min(1).max(12).optional().describe("Month (1-12)"),
   day: z.number().int().min(1).max(31).optional().describe("Day of month"),
   circa: z.boolean().optional().describe("True if date is approximate"),
 });
 
 const GeniLocationSchema = z.object({
-  city: z.string().optional().describe("City or town"),
-  county: z.string().optional().describe("County or district"),
-  state: z.string().optional().describe("State or province"),
-  country: z.string().optional().describe("Country name"),
-  place_name: z.string().optional().describe("Full place name if city/country not available"),
+  city: shortText().optional().describe("City or town"),
+  county: shortText().optional().describe("County or district"),
+  state: shortText().optional().describe("State or province"),
+  country: shortText().optional().describe("Country name"),
+  place_name: shortText().optional().describe("Full place name if city/country not available"),
 });
 
 const GeniEventSchema = z.object({
@@ -41,18 +63,18 @@ const GeniEventSchema = z.object({
 });
 
 const ProfileUpdateSchema = z.object({
-  first_name: z.string().optional().describe("First name"),
-  middle_name: z.string().optional().describe("Middle name"),
-  last_name: z.string().optional().describe("Last (family) name"),
-  maiden_name: z.string().optional().describe("Birth surname (for married women)"),
-  suffix: z.string().optional().describe("e.g. Jr., Sr., III"),
+  first_name: shortText().optional().describe("First name"),
+  middle_name: shortText().optional().describe("Middle name"),
+  last_name: shortText().optional().describe("Last (family) name"),
+  maiden_name: shortText().optional().describe("Birth surname (for married women)"),
+  suffix: shortText().optional().describe("e.g. Jr., Sr., III"),
   gender: z.enum(["male", "female", "unknown"]).optional().describe("Gender"),
   is_alive: z.boolean().optional().describe("Whether the person is living"),
-  about_me: z.string().optional().describe("Biography / notes"),
+  about_me: longText().optional().describe("Biography / notes"),
   birth: GeniEventSchema.optional().describe("Birth date and place"),
   death: GeniEventSchema.optional().describe("Death date and place"),
   burial: GeniEventSchema.optional().describe("Burial date and place"),
-  nationalities: z.array(z.string()).optional().describe("List of nationalities"),
+  nationalities: z.array(shortText()).max(20).optional().describe("List of nationalities"),
 });
 
 // ── Tool result helpers ───────────────────────────────────────────────────────
@@ -140,7 +162,7 @@ export const tools: ToolDefinition[] = [
       "Exchange an OAuth authorization code for access tokens. " +
       "Run this after visiting the URL from 'get_authorization_url' and copying the code parameter.",
     inputSchema: z.object({
-      code: z.string().describe("The authorization code from the Geni callback URL"),
+      code: z.string().min(1).max(512).describe("The authorization code from the Geni callback URL"),
     }),
     async handler(input, { tokenStore, oauthConfig }) {
       if (!oauthConfig) return { content: [{ type: "text" as const, text: "OAuth is managed externally — no client credentials configured on this server." }], isError: true };
@@ -184,7 +206,7 @@ export const tools: ToolDefinition[] = [
       "Get a Geni profile by ID. Accepts formats: 'profile-123456789', '123456789', " +
       "or the Big Tree format 'G6000000012345678'.",
     inputSchema: z.object({
-      profile_id: z.string().describe("Geni profile ID"),
+      profile_id: profileIdSchema().describe("Geni profile ID"),
     }),
     async handler(input, { client }) {
       const { profile_id } = input as { profile_id: string };
@@ -201,7 +223,7 @@ export const tools: ToolDefinition[] = [
       "Update fields on a Geni profile. You can only update profiles you manage. " +
       "Provide only the fields you want to change — unspecified fields are left untouched.",
     inputSchema: z.object({
-      profile_id: z.string().describe("Geni profile ID to update"),
+      profile_id: profileIdSchema().describe("Geni profile ID to update"),
       updates: ProfileUpdateSchema.describe("Fields to update"),
     }),
     async handler(input, { client }) {
@@ -220,15 +242,15 @@ export const tools: ToolDefinition[] = [
       "Create a new Geni profile. First name is required. " +
       "Use add_relation to link the new profile to an existing family member instead.",
     inputSchema: z.object({
-      first_name: z.string().describe("First name (required)"),
-      last_name: z.string().optional().describe("Last (family) name"),
-      middle_name: z.string().optional().describe("Middle name"),
-      maiden_name: z.string().optional().describe("Birth surname (for married women)"),
+      first_name: shortText().describe("First name (required)"),
+      last_name: shortText().optional().describe("Last (family) name"),
+      middle_name: shortText().optional().describe("Middle name"),
+      maiden_name: shortText().optional().describe("Birth surname (for married women)"),
       gender: z.enum(["male", "female", "unknown"]).optional().describe("Gender"),
       is_alive: z.boolean().optional().describe("Whether the person is living"),
       birth: GeniEventSchema.optional().describe("Birth date and place"),
       death: GeniEventSchema.optional().describe("Death date and place"),
-      about_me: z.string().optional().describe("Biography / notes"),
+      about_me: longText().optional().describe("Biography / notes"),
     }),
     async handler(input, { client }) {
       const data = input as { first_name: string } & z.infer<typeof ProfileUpdateSchema>;
@@ -244,13 +266,11 @@ export const tools: ToolDefinition[] = [
     description:
       "Get the immediate family of a profile: parents, siblings, spouses, and children.",
     inputSchema: z.object({
-      profile_id: z.string().describe("Geni profile ID"),
+      profile_id: profileIdSchema().describe("Geni profile ID"),
     }),
     async handler(input, { client }) {
       const { profile_id } = input as { profile_id: string };
       const family = await client.getImmediateFamily(profile_id);
-
-      console.log(`[get_immediate_family] focus=${family.focus.id} nodes=${Object.keys(family.nodes).join(",")} edges=${JSON.stringify(family.edges)}`);
 
       const lines: string[] = [
         `Immediate family of: ${family.focus.display_name ?? family.focus.name ?? family.focus.id}`,
@@ -311,11 +331,9 @@ export const tools: ToolDefinition[] = [
       "Find the relationship path between two profiles. " +
       "Geni may return an in-progress state while searching large trees.",
     inputSchema: z.object({
-      source_profile_id: z
-        .string()
+      source_profile_id: profileIdSchema()
         .describe("Starting profile ID (e.g. 'profile-123456' or '123456')"),
-      target_profile_id: z
-        .string()
+      target_profile_id: profileIdSchema()
         .describe("Target profile ID (e.g. 'profile-987654' or '987654')"),
     }),
     async handler(input, { client }) {
@@ -338,7 +356,7 @@ export const tools: ToolDefinition[] = [
     description:
       "Get a Geni union (family unit: couple + their children) by union ID.",
     inputSchema: z.object({
-      union_id: z.string().describe("Geni union ID (e.g. 'union-123456')"),
+      union_id: unionIdSchema().describe("Geni union ID (e.g. 'union-123456')"),
     }),
     async handler(input, { client }) {
       const { union_id } = input as { union_id: string };
@@ -363,23 +381,22 @@ export const tools: ToolDefinition[] = [
       "Add a new family member (parent, child, sibling, or spouse) to an existing profile. " +
       "Creates the new profile and links it in one step.",
     inputSchema: z.object({
-      profile_id: z
-        .string()
+      profile_id: profileIdSchema()
         .describe("The existing profile to add the relation to"),
       relationship: z
         .enum(["parent", "child", "sibling", "spouse", "half_sibling"])
         .describe("The relationship of the new person to the existing profile"),
       new_person: z
         .object({
-          first_name: z.string().describe("First name (required)"),
-          last_name: z.string().optional().describe("Last (family) name"),
-          middle_name: z.string().optional().describe("Middle name"),
-          maiden_name: z.string().optional().describe("Birth surname (for married women)"),
+          first_name: shortText().describe("First name (required)"),
+          last_name: shortText().optional().describe("Last (family) name"),
+          middle_name: shortText().optional().describe("Middle name"),
+          maiden_name: shortText().optional().describe("Birth surname (for married women)"),
           gender: z.enum(["male", "female", "unknown"]).optional().describe("Gender"),
           is_alive: z.boolean().optional().describe("Whether the person is living"),
           birth: GeniEventSchema.optional().describe("Birth date and place"),
           death: GeniEventSchema.optional().describe("Death date and place"),
-          about_me: z.string().optional().describe("Biography / notes"),
+          about_me: longText().optional().describe("Biography / notes"),
         })
         .describe("Data for the new family member"),
     }),
@@ -412,14 +429,15 @@ export const tools: ToolDefinition[] = [
     description:
       "Search Geni profiles by name with optional birth/death year and location filters.",
     inputSchema: z.object({
-      name: z.string().describe("Name to search for (first, last, or full name)"),
-      birth_year: z.number().int().optional().describe("Filter by birth year"),
-      death_year: z.number().int().optional().describe("Filter by death year"),
+      name: z.string().min(1).max(200).describe("Name to search for (first, last, or full name)"),
+      birth_year: z.number().int().min(1).max(9999).optional().describe("Filter by birth year"),
+      death_year: z.number().int().min(1).max(9999).optional().describe("Filter by death year"),
       birth_location: z
         .string()
+        .max(200)
         .optional()
         .describe("Filter by birth location (city or country)"),
-      page: z.number().int().min(1).optional().describe("Page number for pagination"),
+      page: z.number().int().min(1).max(1000).optional().describe("Page number for pagination"),
     }),
     async handler(input, { client }) {
       const { name, birth_year, death_year, birth_location, page } =
@@ -463,7 +481,7 @@ export const tools: ToolDefinition[] = [
       "Get a list of potential duplicate profiles (merge candidates) for a given profile. " +
       "Review these before using merge_profiles.",
     inputSchema: z.object({
-      profile_id: z.string().describe("Geni profile ID to find duplicates for"),
+      profile_id: profileIdSchema().describe("Geni profile ID to find duplicates for"),
     }),
     async handler(input, { client }) {
       const { profile_id } = input as { profile_id: string };
@@ -493,11 +511,9 @@ export const tools: ToolDefinition[] = [
       "⚠️ This action cannot be easily undone — verify both profiles first with get_profile. " +
       "Requires the 'collaborate' OAuth scope.",
     inputSchema: z.object({
-      base_profile_id: z
-        .string()
+      base_profile_id: profileIdSchema()
         .describe("The profile to keep (base/surviving profile)"),
-      duplicate_profile_id: z
-        .string()
+      duplicate_profile_id: profileIdSchema()
         .describe("The profile to merge into the base (will be removed)"),
     }),
     async handler(input, { client }) {

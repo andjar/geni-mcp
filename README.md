@@ -6,8 +6,8 @@ An MCP (Model Context Protocol) server that gives Claude access to [Geni](https:
 
 | Tool | Description |
 |---|---|
-| `get_authorization_url` | Start the OAuth flow — get the URL to authorize Claude |
-| `exchange_code` | Complete OAuth — exchange the code for tokens |
+| `get_authorization_url` | Start the OAuth flow — get the URL to authorize Claude (stdio mode only) |
+| `exchange_code` | Complete OAuth — exchange the code for tokens (stdio mode only) |
 | `get_my_profile` | Get your own Geni profile |
 | `get_profile` | Look up any profile by ID |
 | `update_profile` | Correct names, dates, locations, biography |
@@ -147,6 +147,10 @@ The function exposes two endpoints:
 }
 ```
 
+> **Authentication:** every `POST /mcp` request must carry `Authorization: Bearer <token>`; requests without a valid token get `401` with a `WWW-Authenticate` challenge that points MCP clients at the built-in OAuth server. The HTTP server never falls back to `GENI_ACCESS_TOKEN` / `GENI_REFRESH_TOKEN`, so don't set those on the deployed function. The manual `get_authorization_url` / `exchange_code` tools are only available in stdio mode.
+>
+> **Firestore cleanup:** pending OAuth sessions and authorization codes are stored in the `mcp_pending_auths` and `mcp_pending_tokens` collections and expire after a few minutes, but expired documents are not deleted automatically. Consider adding a Firestore TTL policy for them.
+
 > **Note on token persistence:** Cloud Functions are stateless. The OAuth flow issues fresh tokens per session via the built-in MCP OAuth server. `GENI_CLIENT_ID` and `GENI_CLIENT_SECRET` are loaded at runtime from Cloud Secret Manager.
 
 ## First use — OAuth flow
@@ -182,7 +186,8 @@ src/
   geni-client.ts    # Geni REST API client
   oauth.ts          # OAuth 2.0 flow helpers
   types.ts          # TypeScript types for Geni API
-  zod-to-json.ts    # Zod → JSON Schema converter
+  geni-oauth-provider.ts  # MCP OAuth server backed by Geni (HTTP mode)
+  oauth-helper.ts   # One-off local OAuth helper (npm run auth)
 dist/               # Compiled output (after npm run build)
 ```
 

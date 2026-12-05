@@ -13,10 +13,12 @@ import type {
 import type { OAuthConfig, TokenStore } from "./oauth.js";
 import { refreshAccessToken } from "./oauth.js";
 
-const GENI_API_BASE = "https://www.geni.com/api";
+const GENI_ORIGIN = "https://www.geni.com";
+const GENI_API_BASE = `${GENI_ORIGIN}/api`;
 const DEFAULT_RATE_LIMIT_MAX_REQUESTS = 40;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 10_000;
 const DEFAULT_MAX_429_RETRIES = 3;
+const MAX_RETRY_WAIT_MS = 30_000;
 const PROFILE_FIELDS = [
   "id",
   "guid",
@@ -113,22 +115,29 @@ export class GeniClient {
   ): Promise<T> {
     const token = await this.getAccessToken();
     const url = new URL(`${GENI_API_BASE}${path}`);
-    url.searchParams.set("access_token", token);
+    // Defense in depth: never let a crafted path escape the /api/ prefix.
+    if (url.origin !== GENI_ORIGIN || !url.pathname.startsWith("/api/")) {
+      throw new Error("Refusing to call a non-API Geni URL");
+    }
     if (params) {
       for (const [k, v] of Object.entries(params)) {
         url.searchParams.set(k, v);
       }
     }
 
-    const init: RequestInit = { method };
+    // Send the token in the Authorization header (as Geni recommends) rather
+    // than the query string, so it never ends up in proxy or server logs.
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    };
+    const init: RequestInit = { method, headers };
     if (body !== undefined) {
       // Geni's API accepts JSON or form data, but its server has been observed
       // to return 500 ("Geni will be right back") on JSON bodies containing
       // long text with newlines (e.g. about_me). Form-encoded payloads — which
       // match every example in the Geni docs — are reliable, so we use those.
-      init.headers = {
-        "Content-Type": "application/x-www-form-urlencoded",
-      };
+      headers["Content-Type"] = "application/x-www-form-urlencoded";
       init.body = encodeFormBody(body);
     }
 
@@ -138,21 +147,23 @@ export class GeniClient {
 
       if (res.status === 429 && attempt < this.max429Retries) {
         const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
-        const waitMs = retryAfterMs ?? computeBackoffMs(attempt);
+        // Cap server-supplied Retry-After so a hostile/buggy value can't hang the request.
+        const waitMs = Math.min(retryAfterMs ?? computeBackoffMs(attempt), MAX_RETRY_WAIT_MS);
         await sleep(waitMs);
         continue;
       }
 
       if (!res.ok) {
         const text = await res.text();
-        let msg = `Geni API error ${res.status}`;
+        let detail: string;
         try {
-          const json = JSON.parse(text) as { error?: string; message?: string };
-          msg += `: ${json.error ?? json.message ?? text}`;
+          const json = JSON.parse(text) as { error?: unknown; message?: unknown };
+          const e = json.error ?? json.message;
+          detail = typeof e === "string" ? e : typeof e === "object" && e ? JSON.stringify(e) : text;
         } catch {
-          msg += `: ${text}`;
+          detail = text;
         }
-        throw new Error(msg);
+        throw new Error(`Geni API error ${res.status}: ${detail.slice(0, 500)}`);
       }
 
       return res.json() as Promise<T>;
@@ -333,11 +344,25 @@ export class GeniClient {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-/** Normalize an entity ID to the "prefix-XXXX" form. */
-function normalizeId(id: string, prefix: string): string {
+// Geni IDs are alphanumeric (e.g. "123456789", "g123", "G6000000001234567").
+// Anything else — slashes, dots, "?", "#", "%" — could rewrite the API path or
+// inject query parameters (e.g. "123/../../user" or "123?fields=…"), so reject it.
+const ID_BODY_RE = /^[A-Za-z0-9]{1,40}$/;
+
+/** Normalize an entity ID to the "prefix-XXXX" form, rejecting unsafe input. */
+export function normalizeId(id: string, prefix: string): string {
+  if (typeof id !== "string") throw new Error(`Invalid ${prefix} ID`);
   const fullPrefix = `${prefix}-`;
-  if (id.startsWith(fullPrefix)) return id;
-  return `${fullPrefix}${id}`;
+  const trimmed = id.trim();
+  const body = trimmed.startsWith(fullPrefix)
+    ? trimmed.slice(fullPrefix.length)
+    : trimmed;
+  if (!ID_BODY_RE.test(body)) {
+    throw new Error(
+      `Invalid ${prefix} ID "${trimmed.slice(0, 60)}": expected "${fullPrefix}<digits>" or a Big Tree ID like "G6000000001234567"`
+    );
+  }
+  return `${fullPrefix}${body}`;
 }
 
 /**

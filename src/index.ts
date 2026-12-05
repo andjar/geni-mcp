@@ -12,7 +12,8 @@ import { EnvTokenStore, getOAuthConfig } from "./oauth.js";
 async function main() {
   const tokenStore = new EnvTokenStore();
   const oauthConfig = getOAuthConfig();
-  const server = createMcpServer(tokenStore, oauthConfig);
+  // Single-user local server: the manual OAuth tools are available here.
+  const server = createMcpServer(tokenStore, oauthConfig, { includeLocalOAuthTools: true });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

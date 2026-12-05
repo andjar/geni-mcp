@@ -12,13 +12,18 @@
 //   4. Exchange the code for tokens and print them
 
 import { createServer } from "node:http";
+import crypto from "node:crypto";
 import { getOAuthConfig, buildAuthorizationUrl, exchangeCodeForTokens } from "./oauth.js";
 
 const PORT = 3000;
 
 async function main() {
   const config = getOAuthConfig();
-  const authUrl = buildAuthorizationUrl(config);
+  // Random state ties the callback to this run, so a forged callback (login
+  // CSRF from any web page hitting localhost:3000) can't inject someone
+  // else's authorization code.
+  const expectedState = crypto.randomBytes(24).toString("hex");
+  const authUrl = buildAuthorizationUrl(config, expectedState);
 
   console.log("\n=== Geni OAuth Helper ===\n");
   console.log("1. Open this URL in your browser to authorize:\n");
@@ -37,17 +42,24 @@ async function main() {
 
       const code = url.searchParams.get("code");
       const error = url.searchParams.get("error");
+      const state = url.searchParams.get("state");
+
+      if (!state || !safeEqual(state, expectedState)) {
+        res.writeHead(400, HTML_HEADERS);
+        res.end("<h2>Invalid or missing state parameter</h2>");
+        return; // keep waiting for the genuine callback
+      }
 
       if (error) {
-        res.writeHead(400, { "Content-Type": "text/html" });
-        res.end(`<h2>Authorization failed: ${error}</h2>`);
+        res.writeHead(400, HTML_HEADERS);
+        res.end(`<h2>Authorization failed: ${escapeHtml(error)}</h2>`);
         server.close();
         reject(new Error(`OAuth error: ${error}`));
         return;
       }
 
       if (!code) {
-        res.writeHead(400, { "Content-Type": "text/html" });
+        res.writeHead(400, HTML_HEADERS);
         res.end("<h2>Missing code parameter</h2>");
         return;
       }
@@ -55,7 +67,7 @@ async function main() {
       try {
         const tokens = await exchangeCodeForTokens(config, code);
 
-        res.writeHead(200, { "Content-Type": "text/html" });
+        res.writeHead(200, HTML_HEADERS);
         res.end(
           `<h2>✅ Authorization successful!</h2>` +
           `<p>You can close this window.</p>` +
@@ -84,8 +96,8 @@ async function main() {
         server.close(() => resolve());
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        res.writeHead(500, { "Content-Type": "text/html" });
-        res.end(`<h2>Token exchange failed</h2><p>${msg}</p>`);
+        res.writeHead(500, HTML_HEADERS);
+        res.end(`<h2>Token exchange failed</h2><p>${escapeHtml(msg)}</p>`);
         server.close();
         reject(err);
       }
@@ -97,6 +109,28 @@ async function main() {
 
     server.on("error", reject);
   });
+}
+
+const HTML_HEADERS = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Content-Security-Policy": "default-src 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "no-store",
+};
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 }
 
 main().catch((err) => {

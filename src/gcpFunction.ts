@@ -13,10 +13,15 @@
 //   GET  /health                                  — Health check
 
 import express from "express";
-import { mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import {
+  mcpAuthRouter,
+  getOAuthProtectedResourceMetadataUrl,
+} from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
-import { EnvTokenStore, getOAuthConfig } from "./oauth.js";
+import { getOAuthConfig } from "./oauth.js";
+import type { TokenStore } from "./oauth.js";
 import { GeniOAuthProvider } from "./geni-oauth-provider.js";
 
 const oauthConfig = (() => {
@@ -27,8 +32,12 @@ const oauthConfig = (() => {
   }
 })();
 
-// Fallback token store for env-var tokens (used when no Bearer header is present).
-const envTokenStore = new EnvTokenStore();
+// NOTE: the HTTP server deliberately has NO fallback to GENI_ACCESS_TOKEN /
+// GENI_REFRESH_TOKEN env vars. Previously a request without a Bearer header
+// was served with the deployer's own Geni token (and any caller could swap
+// that shared token via exchange_code), giving anonymous internet users full
+// read/write access to the deployer's tree. Every /mcp call must now carry its
+// own token.
 
 const app = express();
 // Trust exactly one proxy hop (Cloud Run's load balancer) so req.protocol and
@@ -65,9 +74,11 @@ if (oauthConfig) {
 
   // Geni redirects here after the user grants access.
   app.get("/oauth/callback", (req, res) => {
-    const code = req.query["code"] as string | undefined;
-    const error = req.query["error"] as string | undefined;
-    const state = req.query["state"] as string | undefined;
+    // Query values can be arrays/objects (?state[]=…); accept plain strings only.
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const code = str(req.query["code"]);
+    const error = str(req.query["error"]);
+    const state = str(req.query["state"]);
     provider!.handleGeniCallback(code, error, state, res).catch((err) => {
       console.error("OAuth callback error:", err);
       res.status(500).send("<h2>Internal server error</h2>");
@@ -76,21 +87,40 @@ if (oauthConfig) {
 }
 
 // ── MCP StreamableHTTP endpoint ───────────────────────────────────────────────
-app.post("/mcp", express.json({ limit: "1mb" }), async (req, res) => {
-  const authHeader = req.headers["authorization"];
-  const bearerToken = authHeader?.startsWith("Bearer ")
-    ? authHeader.slice(7)
-    : undefined;
-
-  const tokenStore = bearerToken
-    ? {
-        getAccessToken: () => bearerToken,
-        getRefreshToken: () => undefined as string | undefined,
-        setTokens: () => {},
+// With the OAuth server configured, verify the Bearer token up front so
+// unauthenticated clients get a proper 401 + WWW-Authenticate challenge (which
+// is what makes MCP clients start the OAuth flow). Without it, still insist on
+// a Bearer token; Geni itself validates it on each API call.
+const requireAuth: express.RequestHandler = provider
+  ? requireBearerAuth({
+      verifier: provider,
+      resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(new URL(getServerUrl())),
+    })
+  : (req, res, next) => {
+      const header = req.headers["authorization"];
+      const token = header?.match(/^Bearer\s+(\S+)$/i)?.[1];
+      if (!token) {
+        res.set("WWW-Authenticate", 'Bearer error="invalid_token", error_description="Missing Bearer token"');
+        res.status(401).json({ error: "invalid_token", error_description: "Missing Bearer token" });
+        return;
       }
-    : envTokenStore;
+      req.auth = { token, clientId: "geni", scopes: [] };
+      next();
+    };
 
-  const server = createMcpServer(tokenStore, oauthConfig);
+app.post("/mcp", requireAuth, express.json({ limit: "1mb" }), async (req, res) => {
+  const bearerToken = req.auth!.token;
+
+  // Per-request, read-only token store bound to the caller's own token.
+  const tokenStore: TokenStore = {
+    getAccessToken: () => bearerToken,
+    getRefreshToken: () => undefined,
+    setTokens: () => {},
+  };
+
+  const server = createMcpServer(tokenStore, oauthConfig, {
+    includeLocalOAuthTools: false,
+  });
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless mode for Cloud Functions
   });
@@ -100,8 +130,15 @@ app.post("/mcp", express.json({ limit: "1mb" }), async (req, res) => {
     server.close().catch(() => {});
   });
 
-  await server.connect(transport);
-  await transport.handleRequest(req, res, req.body ?? {});
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body ?? {});
+  } catch (err) {
+    console.error("MCP request error:", err instanceof Error ? err.message : err);
+    if (!res.headersSent) {
+      res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
+    }
+  }
 });
 
 // ── Health check ──────────────────────────────────────────────────────────────
