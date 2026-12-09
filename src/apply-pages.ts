@@ -11,6 +11,9 @@
 //      on Digitalarkivet and every entry on the page with its transcription link in the
 //      description, after checking the first person's documents for the same URL;
 //   3. tag the document on everyone matched on the page and their parents.
+// A page that already has a document on Geni (document_id in the plan, from genial's
+// mappings/geni_documents.csv) gets only its new tags, so people identified later are added to
+// the same document.
 // Every action is logged; pages and events already done are skipped on the next run.
 
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -27,7 +30,7 @@ if (existsSync(envFile)) {
 interface Ev { geni_id: string; name: string; field: "baptism" | "burial"; date: string;
   place: { city: string; state?: string; country?: string } }
 interface Page { doc: { title: string; description: string; source_url: string }; tag_ids: string[]; events: Ev[];
-  image_path?: string }
+  image_path?: string; document_id?: string | null }
 
 const arg = (n: string) => { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -87,7 +90,7 @@ async function main() {
         await client.updateProfile(pid, { [ev.field]: { date: { year: y, month: m, day: d }, location: ev.place } } as any);
         log("event", key, "done", ev.name, `${ev.field} ${ev.date}`);
       }
-      let docId = pageDoc.get(url);
+      let docId = page.document_id || pageDoc.get(url);
       if (!docId) {
         const docs = (await client.getProfileDocuments(`g${page.tag_ids[0]}`)).results ?? [];
         docId = docs.find((x) => x.source_url === url || x.title === page.doc.title)?.id;
