@@ -9,6 +9,7 @@
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "auth": "tsx src/oauth-helper.ts",
+    "apply-plan": "node dist/apply-plan.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
