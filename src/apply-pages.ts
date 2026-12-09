@@ -3,9 +3,10 @@
 //   node dist/apply-pages.js --plan <page_plan.json> --log <log.csv> [--limit N] [--dry-run] [--pause 6]
 //
 // For each page in the plan:
-//   1. for each event on the page (a baptism or burial of a matched person): read the profile,
-//      skip it if that event already has a date (never overwrite) or if Geni's exact birth date
-//      is after the baptism; otherwise write the date and place;
+//   1. for each event on the page (a birth read from the scan, a baptism or a burial of a matched
+//      person): read the profile; write the date if Geni has none, or refine Geni's year (about-year,
+//      month and year) to the exact date when it agrees; skip a full date or a different year (never
+//      overwrite), and a baptism before Geni's exact birth date; Geni's place is kept;
 //   2. unless the page is already in the log, create one document for the page: the downloaded
 //      scan image itself when image_path exists (else only the link), with source_url = the scan
 //      on Digitalarkivet and every entry on the page with its transcription link in the
@@ -27,7 +28,7 @@ if (existsSync(envFile)) {
   (process as unknown as { loadEnvFile?: (p: string) => void }).loadEnvFile?.(envFile);
 }
 
-interface Ev { geni_id: string; name: string; field: "baptism" | "burial"; date: string;
+interface Ev { geni_id: string; name: string; field: "birth" | "baptism" | "burial"; date: string; mode?: "add" | "refine";
   place: { city: string; state?: string; country?: string } }
 interface Page { doc: { title: string; description: string; source_url: string }; tag_ids: string[]; events: Ev[];
   image_path?: string; document_id?: string | null }
@@ -50,7 +51,8 @@ async function main() {
     for (const line of readFileSync(logPath, "utf-8").split(/\r?\n/)) {
       const cols = line.split(",");
       const [, kind, key, action] = cols;
-      if (action === "done" || action === "skipped") done.add(`${kind}:${key}`);
+      // A skipped event is looked at again: the rules may have changed (e.g. refining a year).
+      if (action === "done" || (action === "skipped" && kind !== "event")) done.add(`${kind}:${key}`);
       const m = line.match(/(document-\d+)/);
       if (kind === "page" && action === "created" && m) pageDoc.set(key, m[1]);
     }
@@ -75,24 +77,55 @@ async function main() {
         if (done.has(`event:${key}`)) continue;
         const pid = `g${ev.geni_id}`;
         const [y, m, d] = ev.date.split("-").map(Number);
-        const prof = (await client.getProfile(pid)) as unknown as Record<string, any>;
-        const have = prof[ev.field]?.date;
-        if (have && (have.year || have.day)) {
+        const prof = (await client.getProfile(pid).catch((e) => {
+          if (String(e).includes("403")) return null; throw e; })) as unknown as Record<string, any> | null;
+        if (!prof) { log("event", key, "no access", ev.name, `${ev.field} ${ev.date}: cannot read profile`); continue; }
+        const cur = prof[ev.field] ?? {};
+        const have = cur.date;
+        // Add a missing date, or refine a year (or about-year, or month and year) that agrees with
+        // the church book to the exact date. A full date or a different year is never changed.
+        let action = "added";
+        if (have && have.day) {
           log("event", key, "skipped", ev.name, `Geni already has ${ev.field} ${JSON.stringify(have)}`);
           continue;
+        }
+        if (have && (have.year || have.month)) {
+          if (have.year !== y || (have.month && have.month !== m) || have.range) {
+            log("event", key, "skipped", ev.name, `conflict: Geni has ${ev.field} ${JSON.stringify(have)}, church book ${ev.date}`);
+            continue;
+          }
+          action = `refined from ${have.circa ? "c. " : ""}${have.month ? have.month + "." : ""}${have.year}`;
         }
         const b = prof.birth?.date;
         if (ev.field === "baptism" && b?.year && b?.month && b?.day && Date.UTC(b.year, b.month - 1, b.day) > Date.UTC(y, m - 1, d)) {
           log("event", key, "skipped", ev.name, `conflict: Geni birth ${b.day}.${b.month}.${b.year} after baptism ${ev.date}`);
           continue;
         }
-        if (dry) { log("event", key, "would write", ev.name, `${ev.field} ${ev.date}`); continue; }
-        await client.updateProfile(pid, { [ev.field]: { date: { year: y, month: m, day: d }, location: ev.place } } as any);
-        log("event", key, "done", ev.name, `${ev.field} ${ev.date}`);
+        const bp = prof.baptism?.date;
+        if (ev.field === "birth" && bp?.year && bp?.month && bp?.day && Date.UTC(bp.year, bp.month - 1, bp.day) < Date.UTC(y, m - 1, d)) {
+          log("event", key, "skipped", ev.name, `conflict: birth ${ev.date} after Geni baptism ${bp.day}.${bp.month}.${bp.year}`);
+          continue;
+        }
+        // Keep Geni's place when it has one; the parish is only added to a baptism or burial.
+        const keep = Object.fromEntries(["city", "county", "state", "country", "place_name"]
+          .filter((k) => cur.location?.[k]).map((k) => [k, cur.location[k]]));
+        const location = Object.keys(keep).length ? keep : ev.field === "birth" ? undefined : ev.place;
+        if (dry) { log("event", key, "would write", ev.name, `${ev.field} ${ev.date} (${action})`); continue; }
+        try {
+          await client.updateProfile(pid, { [ev.field]: { date: { year: y, month: m, day: d, ...(have?.circa ? { circa: false } : {}) },
+            ...(location ? { location } : {}) } } as any);
+        } catch (e) {
+          // A profile you may not edit (managed by someone else, or private): the page still gets its document.
+          if (!String(e).includes("403")) throw e;
+          log("event", key, "no access", ev.name, `${ev.field} ${ev.date}: Geni says Access Denied`);
+          continue;
+        }
+        log("event", key, "done", ev.name, `${ev.field} ${ev.date} (${action})`);
       }
       let docId = page.document_id || pageDoc.get(url);
       if (!docId) {
-        const docs = (await client.getProfileDocuments(`g${page.tag_ids[0]}`)).results ?? [];
+        const docs = (await client.getProfileDocuments(`g${page.tag_ids[0]}`).catch((e) => {
+          if (String(e).includes("403")) return { results: [] }; throw e; })).results ?? [];
         docId = docs.find((x) => x.source_url === url || x.title === page.doc.title)?.id;
       }
       if (dry) { log("page", url, "would create", page.doc.title, `tag ${page.tag_ids.join(" ")}`); continue; }
