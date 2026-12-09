@@ -6,9 +6,10 @@
 //   1. for each event on the page (a baptism or burial of a matched person): read the profile,
 //      skip it if that event already has a date (never overwrite) or if Geni's exact birth date
 //      is after the baptism; otherwise write the date and place;
-//   2. unless the page is already in the log, create one document for the page (source_url =
-//      the scan, description = every entry on the page with its transcription link), after
-//      checking the first person's documents for the same URL;
+//   2. unless the page is already in the log, create one document for the page: the downloaded
+//      scan image itself when image_path exists (else only the link), with source_url = the scan
+//      on Digitalarkivet and every entry on the page with its transcription link in the
+//      description, after checking the first person's documents for the same URL;
 //   3. tag the document on everyone matched on the page and their parents.
 // Every action is logged; pages and events already done are skipped on the next run.
 
@@ -25,7 +26,8 @@ if (existsSync(envFile)) {
 
 interface Ev { geni_id: string; name: string; field: "baptism" | "burial"; date: string;
   place: { city: string; state?: string; country?: string } }
-interface Page { doc: { title: string; description: string; source_url: string }; tag_ids: string[]; events: Ev[] }
+interface Page { doc: { title: string; description: string; source_url: string }; tag_ids: string[]; events: Ev[];
+  image_path?: string }
 
 const arg = (n: string) => { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -92,9 +94,13 @@ async function main() {
       }
       if (dry) { log("page", url, "would create", page.doc.title, `tag ${page.tag_ids.join(" ")}`); continue; }
       if (!docId) {
-        const doc = await client.addDocument(page.doc);
+        const img = page.image_path && existsSync(page.image_path) ? readFileSync(page.image_path) : null;
+        const fileName = page.image_path ? page.image_path.split(/[\\/]/).pop()!.replace(/^\d+_[0-9a-f-]+/i, url.split("/").pop()!) : undefined;
+        const doc = await client.addDocument(img
+          ? { ...page.doc, file: img.toString("base64"), file_name: fileName, content_type: "image/jpeg" }
+          : page.doc);
         docId = doc.id;
-        log("page", url, "created", page.doc.title, docId);
+        log("page", url, "created", page.doc.title, `${docId}${img ? ` with image ${(img.length / 1e6).toFixed(1)} MB` : " (link only, no image on disk)"}`);
       }
       const failed: string[] = [];
       for (const t of page.tag_ids) {

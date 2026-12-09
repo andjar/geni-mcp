@@ -258,6 +258,9 @@ export class GeniClient {
     text?: string;
     labels?: string;
     date?: { year?: number; month?: number; day?: number };
+    file?: string; // base64
+    file_name?: string;
+    content_type?: string;
   }): Promise<{ id: string; title?: string; url?: string; source_url?: string; tags?: string[] }> {
     return this.request("POST", "/document/add", undefined, data);
   }
