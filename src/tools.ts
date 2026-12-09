@@ -72,6 +72,7 @@ const ProfileUpdateSchema = z.object({
   is_alive: z.boolean().optional().describe("Whether the person is living"),
   about_me: longText().optional().describe("Biography / notes"),
   birth: GeniEventSchema.optional().describe("Birth date and place"),
+  baptism: GeniEventSchema.optional().describe("Baptism / christening date and place"),
   death: GeniEventSchema.optional().describe("Death date and place"),
   burial: GeniEventSchema.optional().describe("Burial date and place"),
   nationalities: z.array(shortText()).max(20).optional().describe("List of nationalities"),
@@ -551,6 +552,8 @@ function formatProfile(p: GeniProfile): string {
   const birth = formatEvent(p.birth);
   if (birth) lines.push(`Born: ${birth}`);
 
+  const baptism = formatEvent(p.baptism);
+  if (baptism) lines.push(`Baptised: ${baptism}`);
   const death = formatEvent(p.death);
   if (death) lines.push(`Died: ${death}`);
 
