@@ -41,10 +41,11 @@ async function main() {
   console.log("\n=== Geni OAuth Helper ===\n");
   console.log("1. Open this URL in your browser to authorize:\n");
   console.log(`   ${authUrl}\n`);
-  console.log(`2. Waiting for callback on ${redirect.origin}${CALLBACK_PATH} (listening on 127.0.0.1:${PORT}) ...\n`);
+  console.log(`2. Waiting for callback on ${redirect.origin}${CALLBACK_PATH} (listening on 127.0.0.1 and [::1], port ${PORT}) ...\n`);
 
   await new Promise<void>((resolve, reject) => {
-    const server = createServer(async (req, res) => {
+    const server = { close: (cb?: () => void) => closeAll(cb) };
+    const handler = async (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {
       const url = new URL(req.url ?? "/", redirect.origin);
 
       if (!url.pathname.startsWith(CALLBACK_PATH)) {
@@ -114,13 +115,24 @@ async function main() {
         server.close();
         reject(err);
       }
-    });
+    };
 
-    server.listen(PORT, "127.0.0.1", () => {
-      // Server is ready
+    // Loopback only, on both IPv4 and IPv6: names like *.localtest.me resolve to
+    // 127.0.0.1 and ::1, and the browser may try either.
+    const servers = ["127.0.0.1", "::1"].map((host) => {
+      const srv = createServer(handler);
+      srv.on("error", (err: NodeJS.ErrnoException) => {
+        if (host === "::1" && (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT")) return; // no IPv6
+        reject(err);
+      });
+      srv.listen(PORT, host);
+      return srv;
     });
-
-    server.on("error", reject);
+    function closeAll(cb?: () => void) {
+      let left = servers.length;
+      for (const srv of servers) srv.close(() => { if (--left === 0 && cb) cb(); });
+      for (const srv of servers) srv.closeAllConnections?.();
+    }
   });
 }
 
