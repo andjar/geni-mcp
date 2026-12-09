@@ -237,6 +237,33 @@ export class GeniClient {
     return this.request<GeniProfile>("POST", "/profile/add", undefined, data);
   }
 
+  // ── Documents (sources) ─────────────────────────────────────────────────────
+
+  /** Create a document, e.g. a web-page source with source_url. */
+  async addDocument(data: {
+    title: string;
+    description?: string;
+    source_url?: string;
+    text?: string;
+    labels?: string;
+    date?: { year?: number; month?: number; day?: number };
+  }): Promise<{ id: string; title?: string; url?: string; source_url?: string; tags?: string[] }> {
+    return this.request("POST", "/document/add", undefined, data);
+  }
+
+  /** Tag a profile in a document, so the document shows as a source on the profile. */
+  async tagDocument(documentId: string, profileId: string): Promise<{ id?: string; tags?: string[] }> {
+    const doc = normalizeId(documentId, "document");
+    const prof = normalizeProfileId(profileId);
+    return this.request("POST", `/${doc}/tag/${prof}`, undefined, {});
+  }
+
+  /** Documents a profile is tagged in. */
+  async getProfileDocuments(profileId: string): Promise<{ results?: Array<{ id: string; title?: string; source_url?: string }> }> {
+    const id = normalizeProfileId(profileId);
+    return this.request("GET", `/${id}/documents`);
+  }
+
   // ── Family endpoints ────────────────────────────────────────────────────────
 
   /** Get parents, siblings, spouses, and children of a profile. */

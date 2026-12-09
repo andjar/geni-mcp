@@ -260,6 +260,61 @@ export const tools: ToolDefinition[] = [
     },
   },
 
+  // ── Sources ────────────────────────────────────────────────────────────────
+
+  {
+    name: "get_profile_documents",
+    description: "List the documents (sources) a profile is tagged in: id, title and source URL.",
+    inputSchema: z.object({
+      profile_id: profileIdSchema().describe("Geni profile ID"),
+    }),
+    async handler(input, { client }) {
+      const { profile_id } = input as { profile_id: string };
+      const res = await client.getProfileDocuments(profile_id);
+      const docs = res.results ?? [];
+      if (!docs.length) return ok("No documents.");
+      return ok(docs.map((d) => `- ${d.id}: ${d.title ?? "(untitled)"}${d.source_url ? ` <${d.source_url}>` : ""}`).join("\n"));
+    },
+  },
+
+  {
+    name: "add_source_document",
+    description:
+      "Add a source to Geni: create a document (e.g. a Digitalarkivet record as a web page with " +
+      "source_url) and tag it on one or more profiles. Check get_profile_documents first so the " +
+      "same source is not added twice. The API cannot cite a document on a single fact.",
+    inputSchema: z.object({
+      title: shortText().describe('Title, e.g. "Kirkebok - Dåp - Johan Edvin, Hattfjelldal 1885"'),
+      description: longText().optional().describe("Book, page, number, and a transcription summary"),
+      source_url: z.string().url().max(500).optional().describe("URL of the source record"),
+      date: GeniDateSchema.optional().describe("Date of the event the source records"),
+      labels: shortText().optional().describe("Comma-separated labels"),
+      profile_ids: z.array(profileIdSchema()).min(1).max(20).describe("Profiles to tag in the document"),
+    }),
+    async handler(input, { client }) {
+      const { profile_ids, date, ...doc } = input as {
+        title: string; description?: string; source_url?: string; labels?: string;
+        date?: { year?: number; month?: number; day?: number }; profile_ids: string[];
+      };
+      const created = await client.addDocument({ ...doc, ...(date ? { date } : {}) });
+      const tagged: string[] = [];
+      const failed: string[] = [];
+      for (const pid of profile_ids) {
+        try {
+          await client.tagDocument(created.id, pid);
+          tagged.push(pid);
+        } catch (err) {
+          failed.push(`${pid} (${err instanceof Error ? err.message : String(err)})`);
+        }
+      }
+      return ok(
+        `✅ Document ${created.id} created: ${created.title ?? doc.title}\n` +
+        (created.url ? `URL: ${created.url}\n` : "") +
+        `Tagged: ${tagged.join(", ") || "none"}` + (failed.length ? `\nNot tagged: ${failed.join("; ")}` : "")
+      );
+    },
+  },
+
   // ── Family ─────────────────────────────────────────────────────────────────
 
   {
