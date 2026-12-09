@@ -265,7 +265,14 @@ export class GeniClient {
   /** Tag a profile in a document, so the document shows as a source on the profile. */
   async tagDocument(documentId: string, profileId: string): Promise<{ id?: string; tags?: string[] }> {
     const doc = normalizeId(documentId, "document");
-    const prof = normalizeProfileId(profileId);
+    // Geni answers OK to a tag with a Big Tree id (g6000...) but does not store it: tags need the
+    // profile's own id (profile-86249130), so look it up first.
+    let prof = normalizeProfileId(profileId);
+    if (/^profile-g/i.test(prof)) {
+      const p = await this.getProfile(prof);
+      if (!p.id) throw new Error(`No profile id for ${profileId}`);
+      prof = normalizeProfileId(String(p.id));
+    }
     return this.request("POST", `/${doc}/tag/${prof}`, undefined, {});
   }
 
