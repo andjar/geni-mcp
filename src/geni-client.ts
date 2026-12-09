@@ -53,6 +53,8 @@ const PROFILE_FIELDS = [
 export class GeniClient {
   // Coalesces concurrent refresh attempts so only one HTTP call is made.
   private refreshPromise: Promise<string> | null = null;
+  // Earliest time the next request may go out, from Geni's rate headers.
+  private blockedUntil = 0;
   // Serializes rate-limit accounting across concurrent requests.
   private rateLimitQueue: Promise<void> = Promise.resolve();
   private requestTimestamps: number[] = [];
@@ -143,12 +145,21 @@ export class GeniClient {
 
     for (let attempt = 0; ; attempt++) {
       await this.acquireRateLimitSlot();
+      const wait = this.blockedUntil - Date.now();
+      if (wait > 0) await sleep(Math.min(wait, MAX_RETRY_WAIT_MS));
       const res = await fetch(url.toString(), init);
+      // Geni reports its own budget: X-API-Rate-Remaining requests left in X-API-Rate-Window
+      // seconds. When it is spent, hold the next request until the window has passed.
+      const windowMs = Number(res.headers.get("x-api-rate-window")) * 1000 || 0;
+      const remaining = res.headers.get("x-api-rate-remaining");
+      if (remaining !== null && Number(remaining) <= 0 && windowMs > 0) {
+        this.blockedUntil = Date.now() + Math.min(windowMs, MAX_RETRY_WAIT_MS);
+      }
 
       if (res.status === 429 && attempt < this.max429Retries) {
         const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
         // Cap server-supplied Retry-After so a hostile/buggy value can't hang the request.
-        const waitMs = Math.min(retryAfterMs ?? computeBackoffMs(attempt), MAX_RETRY_WAIT_MS);
+        const waitMs = Math.min(retryAfterMs ?? (windowMs || computeBackoffMs(attempt)), MAX_RETRY_WAIT_MS);
         await sleep(waitMs);
         continue;
       }
@@ -438,7 +449,7 @@ function parseRetryAfterMs(retryAfterHeader: string | null): number | null {
 }
 
 function computeBackoffMs(attempt: number): number {
-  const base = Math.min(1000, 250 * 2 ** attempt);
+  const base = Math.min(20_000, 5000 * 2 ** attempt);
   const jitter = Math.floor(Math.random() * 200);
   return base + jitter;
 }

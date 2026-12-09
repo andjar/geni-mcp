@@ -278,6 +278,20 @@ export const tools: ToolDefinition[] = [
   },
 
   {
+    name: "tag_document",
+    description: "Tag a profile in an existing document (source), e.g. to retry a tag that failed.",
+    inputSchema: z.object({
+      document_id: z.string().regex(/^(document-)?[A-Za-z0-9]{1,40}$/).describe("Document ID, e.g. document-50234852"),
+      profile_id: profileIdSchema().describe("Geni profile ID"),
+    }),
+    async handler(input, { client }) {
+      const { document_id, profile_id } = input as { document_id: string; profile_id: string };
+      await client.tagDocument(document_id, profile_id);
+      return ok(`✅ Tagged ${profile_id} in ${document_id}.`);
+    },
+  },
+
+  {
     name: "add_source_document",
     description:
       "Add a source to Geni: create a document (e.g. a Digitalarkivet record as a web page with " +
