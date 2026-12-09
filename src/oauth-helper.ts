@@ -11,11 +11,11 @@
 //   3. Wait for Geni to redirect back with the code
 //   4. Exchange the code for tokens and print them
 //
-// Geni's firewall rejects redirect URIs containing "localhost". Use a made-up
-// hostname that points to 127.0.0.1 in your hosts file instead, e.g.
-//   hosts:              127.0.0.1  geni-mcp.home.arpa
-//   GENI_REDIRECT_URI:  http://geni-mcp.home.arpa:3000/oauth/callback
-// and register exactly the same URI on your Geni app.
+// Geni's firewall rejects redirect URIs containing "localhost". Use a hostname that
+// resolves to 127.0.0.1 instead: any *.localtest.me name does so in public DNS, e.g.
+//   GENI_REDIRECT_URI:  http://geni-mcp.localtest.me:3000/oauth/callback
+// (or a made-up name mapped to 127.0.0.1 in your hosts file), and register exactly
+// the same URI on your Geni app.
 
 import { createServer } from "node:http";
 import crypto from "node:crypto";
@@ -29,7 +29,7 @@ async function main() {
   if (/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(redirect.hostname)) {
     console.warn(
       `Warning: GENI_REDIRECT_URI uses "${redirect.hostname}". Geni's firewall blocks localhost ` +
-      `redirect URIs; map a made-up hostname to 127.0.0.1 in your hosts file and use that.\n`
+      `redirect URIs; use e.g. http://geni-mcp.localtest.me:3000/oauth/callback (resolves to 127.0.0.1).\n`
     );
   }
   // Random state ties the callback to this run, so a forged callback (login
