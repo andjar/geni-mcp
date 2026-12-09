@@ -4,7 +4,7 @@
 // Setup:
 //   1. Register your app at https://www.geni.com/platform/developer/apps
 //   2. Set GENI_CLIENT_ID and GENI_CLIENT_SECRET environment variables.
-//   3. Set GENI_REDIRECT_URI to your callback URL (e.g. http://localhost:3000/oauth/callback).
+//   3. Set GENI_REDIRECT_URI to your callback URL (e.g. http://geni-mcp.home.arpa:3000/oauth/callback).
 //
 // The token is stored in GENI_ACCESS_TOKEN / GENI_REFRESH_TOKEN env vars.
 // For persistent deployments, override TokenStore with your own implementation
@@ -63,7 +63,7 @@ export function getOAuthConfig(): OAuthConfig {
   const clientId = process.env.GENI_CLIENT_ID;
   const clientSecret = process.env.GENI_CLIENT_SECRET;
   const redirectUri =
-    process.env.GENI_REDIRECT_URI ?? "http://localhost:3000/oauth/callback";
+    process.env.GENI_REDIRECT_URI ?? "http://geni-mcp.home.arpa:3000/oauth/callback";
 
   if (!clientId || !clientSecret) {
     throw new Error(

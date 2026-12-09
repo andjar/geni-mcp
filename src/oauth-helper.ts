@@ -7,18 +7,31 @@
 //
 // It will:
 //   1. Print the authorization URL
-//   2. Start a local server on port 3000
+//   2. Start a local server on the port and path of GENI_REDIRECT_URI (default 3000)
 //   3. Wait for Geni to redirect back with the code
 //   4. Exchange the code for tokens and print them
+//
+// Geni's firewall rejects redirect URIs containing "localhost". Use a made-up
+// hostname that points to 127.0.0.1 in your hosts file instead, e.g.
+//   hosts:              127.0.0.1  geni-mcp.home.arpa
+//   GENI_REDIRECT_URI:  http://geni-mcp.home.arpa:3000/oauth/callback
+// and register exactly the same URI on your Geni app.
 
 import { createServer } from "node:http";
 import crypto from "node:crypto";
 import { getOAuthConfig, buildAuthorizationUrl, exchangeCodeForTokens } from "./oauth.js";
 
-const PORT = 3000;
-
 async function main() {
   const config = getOAuthConfig();
+  const redirect = new URL(config.redirectUri);
+  const PORT = Number(redirect.port) || (redirect.protocol === "https:" ? 443 : 80);
+  const CALLBACK_PATH = redirect.pathname;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(redirect.hostname)) {
+    console.warn(
+      `Warning: GENI_REDIRECT_URI uses "${redirect.hostname}". Geni's firewall blocks localhost ` +
+      `redirect URIs; map a made-up hostname to 127.0.0.1 in your hosts file and use that.\n`
+    );
+  }
   // Random state ties the callback to this run, so a forged callback (login
   // CSRF from any web page hitting localhost:3000) can't inject someone
   // else's authorization code.
@@ -28,13 +41,13 @@ async function main() {
   console.log("\n=== Geni OAuth Helper ===\n");
   console.log("1. Open this URL in your browser to authorize:\n");
   console.log(`   ${authUrl}\n`);
-  console.log(`2. Waiting for callback on http://localhost:${PORT}/oauth/callback ...\n`);
+  console.log(`2. Waiting for callback on ${redirect.origin}${CALLBACK_PATH} (listening on 127.0.0.1:${PORT}) ...\n`);
 
   await new Promise<void>((resolve, reject) => {
     const server = createServer(async (req, res) => {
-      const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
+      const url = new URL(req.url ?? "/", redirect.origin);
 
-      if (!url.pathname.startsWith("/oauth/callback")) {
+      if (!url.pathname.startsWith(CALLBACK_PATH)) {
         res.writeHead(404);
         res.end("Not found");
         return;

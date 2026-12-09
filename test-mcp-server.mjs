@@ -14,7 +14,7 @@ const ENV = {
   GENI_CLIENT_ID: process.env.GENI_CLIENT_ID || "test_id",
   GENI_CLIENT_SECRET: process.env.GENI_CLIENT_SECRET || "test_secret",
   GENI_ACCESS_TOKEN: process.env.GENI_ACCESS_TOKEN || "test_token",
-  GENI_REDIRECT_URI: "http://localhost:3000/oauth/callback",
+  GENI_REDIRECT_URI: "http://geni-mcp.home.arpa:3000/oauth/callback",
 };
 
 class MCPClient {

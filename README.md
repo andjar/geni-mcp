@@ -42,7 +42,14 @@ npm run build
 1. Go to [geni.com/platform/developer/apps](https://www.geni.com/platform/developer/apps)
 2. Create a new app
 3. Set the **Redirect URI** to:
-   - **Local use:** `http://localhost:3000/oauth/callback`
+   - **Local use:** `http://geni-mcp.home.arpa:3000/oauth/callback`. Geni's firewall rejects
+     redirect URIs that contain `localhost`, so use a made-up hostname and point it to your own
+     machine in the hosts file (`C:\Windows\System32\drivers\etc\hosts` on Windows, edited as
+     administrator; `/etc/hosts` on macOS/Linux):
+
+     ```
+     127.0.0.1  geni-mcp.home.arpa
+     ```
    - **GCP Functions:** `https://YOUR_FUNCTION_URL/oauth/callback`
 4. Note your **App ID** (client ID) and **App Secret**
 
@@ -51,7 +58,7 @@ npm run build
 ```bash
 export GENI_CLIENT_ID="your_app_id"
 export GENI_CLIENT_SECRET="your_app_secret"
-export GENI_REDIRECT_URI="http://localhost:3000/oauth/callback"
+export GENI_REDIRECT_URI="http://geni-mcp.home.arpa:3000/oauth/callback"
 
 # Optional — skip OAuth flow if you already have a token:
 export GENI_ACCESS_TOKEN="your_access_token"
@@ -73,7 +80,7 @@ Add to your Claude Code MCP config (`.claude/mcp.json` or `~/.claude/mcp.json`):
       "env": {
         "GENI_CLIENT_ID": "your_app_id",
         "GENI_CLIENT_SECRET": "your_app_secret",
-        "GENI_REDIRECT_URI": "http://localhost:3000/oauth/callback"
+        "GENI_REDIRECT_URI": "http://geni-mcp.home.arpa:3000/oauth/callback"
       }
     }
   }
@@ -93,7 +100,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
       "env": {
         "GENI_CLIENT_ID": "your_app_id",
         "GENI_CLIENT_SECRET": "your_app_secret",
-        "GENI_REDIRECT_URI": "http://localhost:3000/oauth/callback"
+        "GENI_REDIRECT_URI": "http://geni-mcp.home.arpa:3000/oauth/callback"
       }
     }
   }
