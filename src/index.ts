@@ -5,9 +5,19 @@
 //   or:
 //   GENI_ACCESS_TOKEN=xxx node dist/index.js
 
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "./server.js";
 import { EnvTokenStore, getOAuthConfig } from "./oauth.js";
+
+// Load geni-mcp/.env (next to package.json) if it exists. Values already set in the
+// environment, e.g. in the MCP config's "env", win over the file.
+const envFile = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".env");
+if (existsSync(envFile)) {
+  (process as unknown as { loadEnvFile?: (p: string) => void }).loadEnvFile?.(envFile);
+}
 
 async function main() {
   const tokenStore = new EnvTokenStore();
